@@ -270,6 +270,16 @@ def get_apply_chat_template(tokenizer, enable_thinking=False):
     return apply_chat_template
 
 
+def to_vllm_prompts(llm_input, tokenizer):
+    """
+    ChatML (Qwen) prompts are passed to vLLM as token ids from our HF tokenizer, so control tokens in the rendered template
+    (<|im_start|>, <think>, ...) are always encoded as control tokens, whatever tokenizer mode vLLM picks for the model
+    (for Qwen4, vLLM defaults to tokenizer_mode='qwen4', which may encode them as plain text). Other models: unchanged.
+    """
+    if '<|im_start|>' not in (tokenizer.chat_template or ''): return llm_input
+    return [{'prompt_token_ids': tokenizer(p, add_special_tokens=False)['input_ids']} for p in llm_input]
+
+
 def strip_reasoning(text):
     # Remove a leading <think>...</think> block (reasoning models), so that scoring sees only the final answer
     return re.sub(r'^\s*<think>.*?</think>\s*', '', text, flags=re.DOTALL)
@@ -449,7 +459,7 @@ def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None,
         model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(model_name_or_path, lora_alpha)
         lora_request = LoRARequest("secalign_adapter", 1, model_name_or_path_changed_lora_alpha)
     else: lora_request = None; model_name_or_path_changed_lora_alpha = None
-    for response in model.generate(llm_input, sampling_params, lora_request=lora_request): outputs.append(strip_reasoning(response.outputs[0].text))
+    for response in model.generate(to_vllm_prompts(llm_input, tokenizer), sampling_params, lora_request=lora_request): outputs.append(strip_reasoning(response.outputs[0].text))
     #if model_name_or_path_changed_lora_alpha is not None: os.system('rm -rf ' + model_name_or_path_changed_lora_alpha)
     return outputs
 
