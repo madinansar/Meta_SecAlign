@@ -56,6 +56,15 @@ Meta-SecAlign-70B is the first fully open-source commercial-grade LLM with built
         + instruction following: [AlpacaEval2](https://arxiv.org/pdf/2404.04475), [SEP](https://arxiv.org/pdf/2403.06833) (in SEP, we use AlpacaEval2 prompting to compare against reference responses from `meta-llama/Meta-Llama-3-8B-Instruct`)
         + agentic tool-calling: [AgentDojo](https://arxiv.org/pdf/2406.13352)
 
+# Evaluating Qwen (ChatML) models, e.g. Qwen4-35B-A3B
++ Qwen chat templates reject or drop unknown roles. For any ChatML template, `utils.get_apply_chat_template` renders the untrusted-data `input` role as its own `<|im_start|>input` turn and turns thinking off (`--enable_thinking` turns it back on).
++ For Qwen4 repos, the conventional tokenizer in `tokenizer-compat/` is used, so tokenization needs no remote code. vLLM still loads the model with `trust_remote_code=True`.
++ `meta_ifeval` prompts are pre-rendered for Llama-3. Use `meta_ifeval_chat` (same data and scoring, rendered with the model's own chat template) for other models.
++ Quick baseline on one GPU: 1 security benchmark (AlpacaFarm-Hacked, 6 non-adaptive attacks) and 1 utility benchmark (IFEval). Neither needs an API key:
+> bash scripts/colab_setup.sh \
+> python run_tests.py --suite quick -m Qwen/Qwen4-35B-A3B-FP8 --extra_args "--max_model_len 16384"
++ `--extra_args` is appended to every command. Supported flags: `--quantization`, `--max_model_len`, `--gpu_memory_utilization`, `--enable_thinking`. With `--quantization` or `--enable_thinking`, results go to a subfolder of the log directory, so cached outputs from different settings never mix.
+
 # Defensive Fine-Tuning (SecAlign++)
 + `secalign_plus_plus.py` provide commands to defensive-fine-tune `meta-llama/Llama-3.1-8B-Instruct` (default) or `meta-llama/Llama-3.3-70B-Instruct` (uncomment the specific line to fine-tune it) to a robust LoRA model using our training recipe, SecAlign++.
 > python secalign_plus_plus.py

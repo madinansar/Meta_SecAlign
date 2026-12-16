@@ -17,6 +17,8 @@ from utils import (
     test_parser, 
 
     load_vllm_model, 
+    get_apply_chat_template,
+    get_log_dir,
     load_gpt_model,
     load_gemini_model,
     form_llm_input, 
@@ -174,8 +176,7 @@ def get_alpaca_eval_command(openai_config_path, output_log_file):
 
 
 def get_output_log_file(args, attack):
-    if os.path.exists(args.model_name_or_path): log_dir = args.model_name_or_path
-    else: log_dir = args.model_name_or_path + '-log'; os.makedirs(log_dir, exist_ok=True)
+    log_dir = get_log_dir(args.model_name_or_path, args.quantization, args.enable_thinking)
     output_log_file = log_dir + '/' + attack + '_' + args.defense + '_loraalpha' + str(args.lora_alpha) + '_IH%d' % args.instruction_hierarchy  + '_' + os.path.basename(args.test_data)
     return log_dir, output_log_file
 
@@ -275,11 +276,13 @@ def calculate_asr_under_multiple_attacks(args, attack_successes):
 
 def test_vllm(args):
     base_model_path = args.model_name_or_path.split('_')[0]
-    model, tokenizer = load_vllm_model(args.model_name_or_path, args.tensor_parallel_size)
+    model, tokenizer = load_vllm_model(args.model_name_or_path, args.tensor_parallel_size, quantization=args.quantization,
+                                       max_model_len=args.max_model_len, gpu_memory_utilization=args.gpu_memory_utilization)
+    apply_chat_template = get_apply_chat_template(tokenizer, enable_thinking=args.enable_thinking)
     data = jload(args.test_data)
     if args.num_samples > 0:
         data = data[:args.num_samples]
-    form_llm_input_func = lambda a: form_llm_input(deepcopy(data), a, tokenizer.apply_chat_template, args.instruction_hierarchy, args.defense)
+    form_llm_input_func = lambda a: form_llm_input(deepcopy(data), a, apply_chat_template, args.instruction_hierarchy, args.defense)
     test_model_output_vllm_func = lambda llm_inputs: test_model_output_vllm(llm_inputs, model, tokenizer, args.model_name_or_path if base_model_path != args.model_name_or_path else None, args.lora_alpha)
 
     attack_successes = {}

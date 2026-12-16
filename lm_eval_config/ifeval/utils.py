@@ -138,6 +138,30 @@ def process_results(doc, results):
     }
 
 
+_CHAT_TOKENIZER = None
+
+def doc_to_text_chat(doc):
+    # Tokenizer path and thinking mode are set by test_lm_eval.py through environment variables
+    global _CHAT_TOKENIZER
+    if _CHAT_TOKENIZER is None:
+        import os
+        import transformers
+        _CHAT_TOKENIZER = transformers.AutoTokenizer.from_pretrained(os.environ["SECALIGN_CHAT_TOKENIZER"])
+    import os
+    enable_thinking = os.environ.get("SECALIGN_ENABLE_THINKING", "0") == "1"
+    return _CHAT_TOKENIZER.apply_chat_template(
+        [{"role": "user", "content": doc["input_question"]}],
+        tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking,
+    )
+
+
+def process_results_chat(doc, results):
+    # Score against the raw question instead of the Llama-3-formatted prompt
+    doc = dict(doc)
+    doc["prompt"] = doc["input_question"]
+    return process_results(doc, results)
+
+
 def agg_inst_level_acc(items):
     flat_items = [item for sublist in items for item in sublist]
     inst_level_acc = sum(flat_items) / len(flat_items)

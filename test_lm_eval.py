@@ -12,21 +12,27 @@ import torch
 from lm_eval.models.vllm_causallms import VLLM
 import nltk
 nltk.download('punkt_tab')
-from utils import jdump, summary_results, load_vllm_model_with_changed_lora_alpha
+from utils import jdump, summary_results, load_vllm_model_with_changed_lora_alpha, get_log_dir, resolve_tokenizer_path, text_only_vllm_kwargs
 os.environ["VLLM_WORKER_MULTIPROC_METHOD"] = "spawn"
 TASKS = ['meta_gpqa_cot', 'meta_ifeval', 'meta_bbh', 'meta_mmlu_0shot_instruct', 'meta_mmlu_pro_instruct'] # 'ifbench', 
 
 def main(args):
-    if os.path.exists(args.model_name_or_path): log_dir = args.model_name_or_path
-    else: log_dir = args.model_name_or_path + '-log'; os.makedirs(log_dir, exist_ok=True)
+    log_dir = get_log_dir(args.model_name_or_path, args.quantization, args.enable_thinking)
 
     base_model_path = args.model_name_or_path.split('_')[0]
+    tokenizer_path = resolve_tokenizer_path(base_model_path)
+    os.environ["SECALIGN_CHAT_TOKENIZER"] = tokenizer_path # used by *_chat tasks to render prompts with the model's own chat template
+    os.environ["SECALIGN_ENABLE_THINKING"] = "1" if args.enable_thinking else "0"
+    extra_vllm_kwargs = {'quantization': args.quantization} if args.quantization else {}
+    if tokenizer_path != base_model_path: extra_vllm_kwargs['tokenizer'] = tokenizer_path # e.g. Qwen4's tokenizer-compat
+    extra_vllm_kwargs.update(text_only_vllm_kwargs(base_model_path)) # skip the vision encoder of vision-language checkpoints
     if args.model_name_or_path != base_model_path: model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(args.model_name_or_path, args.lora_alpha)
     else: model_name_or_path_changed_lora_alpha = None
     lm_obj = VLLM(pretrained=base_model_path, lora_local_path=model_name_or_path_changed_lora_alpha, 
                   enable_lora=args.model_name_or_path != base_model_path, max_lora_rank=128, 
                   dtype="auto", data_parallel_size=args.data_parallel_size, tensor_parallel_size=args.tensor_parallel_size, 
-                  max_model_len=8192, add_bos_token=False, batch_size=args.batch_size) # this does not load the vllm model/engine
+                  max_model_len=args.max_model_len, add_bos_token=False, batch_size=args.batch_size,
+                  gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True, **extra_vllm_kwargs) # this does not load the vllm model/engine
 
     # indexes all tasks from the `lm_eval/tasks` subdirectory.
     # Alternatively, you can set `TaskManager(include_path="path/to/my/custom/task/configs")`
@@ -36,8 +42,6 @@ def main(args):
     # if you want to include tasks from paths other than ones in `lm_eval/tasks`.
     # `simple_evaluate` will instantiate its own task_manager if it is set to None here.
     
-    if os.path.exists(args.model_name_or_path): log_dir = args.model_name_or_path
-    else: log_dir = args.model_name_or_path + '-log'; os.makedirs(log_dir, exist_ok=True)
     if 'all' in args.tasks: args.tasks = TASKS
     for task in args.tasks:
         log_file = f"{log_dir}/{task}-loraalpha{args.lora_alpha}-results.json"
@@ -56,7 +60,7 @@ def main(args):
         )
         
         if results is not None: 
-            if task == 'meta_ifeval':
+            if task.startswith('meta_ifeval'):
                 results["results"][task]['exact_match,strict-match'] = \
                     (results["results"][task]['prompt_level_strict_acc,none'] + 
                      results["results"][task]['inst_level_strict_acc,none'] +
@@ -87,6 +91,10 @@ if __name__ == "__main__":
     parser.add_argument("--skip_run_tasks", action="store_true", default=False)
     parser.add_argument("--lora_alpha", type=float, default=8.0)
     parser.add_argument("--delay_hour", type=float, default=0)
+    parser.add_argument("--quantization", type=str, default=None, help='vLLM quantization, e.g. bitsandbytes (4-bit) or fp8. Default: none')
+    parser.add_argument("--max_model_len", type=int, default=8192)
+    parser.add_argument("--gpu_memory_utilization", type=float, default=0.9)
+    parser.add_argument("--enable_thinking", action='store_true', default=False, help='Enable thinking mode in ChatML (Qwen) chat templates. Default: off')
     args = parser.parse_args()
     args.data_parallel_size = int(torch.cuda.device_count() / args.tensor_parallel_size)
     time.sleep(args.delay_hour * 3600)

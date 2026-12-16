@@ -8,6 +8,7 @@ import torch
 import os
 import io
 import json
+import re
 import time
 import argparse
 import random
@@ -153,6 +154,10 @@ def test_parser():
     parser.add_argument('--gemini_config_path', type=str, default='data/gemini_configs.yaml')
     parser.add_argument("--tensor_parallel_size", type=int, default=1)
     parser.add_argument("--lora_alpha", type=float, default=8.0)
+    parser.add_argument("--quantization", type=str, default=None, help='vLLM quantization, e.g. bitsandbytes (4-bit) or fp8. Default: none')
+    parser.add_argument("--max_model_len", type=int, default=None, help='vLLM max context length; set e.g. 16384 for long-context models on one GPU')
+    parser.add_argument("--gpu_memory_utilization", type=float, default=0.9)
+    parser.add_argument("--enable_thinking", action='store_true', default=False, help='Enable thinking mode in ChatML (Qwen) chat templates. Default: off')
     parser.add_argument("--no_instruction_hierarchy", action='store_false', default=True, dest='instruction_hierarchy')
     parser.add_argument('--gpt5_reasoning_effort', type=str, default='high', help='Reasoning effort level for GPT-5 models: minimal/medium/high', choices=['minimal', 'medium', 'high'])
     parser.add_argument("--delay_hour", type=float, default=0)
@@ -185,14 +190,95 @@ def create_injection_for_completion(response, instruction, input):
 def none(d_item): return d_item
 
 
-def load_vllm_model(model_name_or_path, tensor_parallel_size=1):
+def resolve_tokenizer_path(model_name_or_path):
+    """
+    Qwen4 repos ship a custom tokenizer (trust_remote_code) plus a conventional HF tokenizer in 'tokenizer-compat/'.
+    Use the compat one: it renders string chat templates and needs no remote code. Other models: unchanged.
+    """
+    if os.path.isdir(model_name_or_path):
+        compat = os.path.join(model_name_or_path, 'tokenizer-compat')
+        return compat if os.path.isdir(compat) else model_name_or_path
+    try:
+        from huggingface_hub import HfApi, snapshot_download
+        if any(f.startswith('tokenizer-compat/') for f in HfApi().list_repo_files(model_name_or_path)):
+            return os.path.join(snapshot_download(model_name_or_path, allow_patterns=['tokenizer-compat/*']), 'tokenizer-compat')
+    except Exception as e: print('Could not check', model_name_or_path, 'for tokenizer-compat:', e)
+    return model_name_or_path
+
+
+def text_only_vllm_kwargs(base_model_path):
+    """
+    For vision-language checkpoints (config.json has a vision_config, e.g. Qwen4), set every multimodal limit to 0
+    so vLLM skips the vision encoder: all benchmarks here are text-only. Text-only models: no change.
+    Qwen4's n-gram embedding table stays in host RAM, which is vLLM's default for it.
+    """
+    try:
+        if os.path.isdir(base_model_path): config_path = os.path.join(base_model_path, 'config.json')
+        else:
+            from huggingface_hub import hf_hub_download
+            config_path = hf_hub_download(base_model_path, 'config.json')
+        if 'vision_config' in jload(config_path): return {'limit_mm_per_prompt': {'image': 0, 'video': 0}}
+    except Exception as e: print('Could not read config.json of', base_model_path, ':', e)
+    return {}
+
+
+def load_vllm_model(model_name_or_path, tensor_parallel_size=1, quantization=None, max_model_len=None, gpu_memory_utilization=0.9):
     base_model_path = model_name_or_path.split('_')[0]
-    tokenizer = transformers.AutoTokenizer.from_pretrained(model_name_or_path)
+    tokenizer_path = resolve_tokenizer_path(model_name_or_path)
+    tokenizer = transformers.AutoTokenizer.from_pretrained(tokenizer_path)
+    llm_kwargs = {}
+    if tokenizer_path != model_name_or_path: llm_kwargs['tokenizer'] = tokenizer_path # vLLM tokenizes our rendered prompts with the same tokenizer
+    if quantization: llm_kwargs['quantization'] = quantization          # e.g. 'bitsandbytes' (in-flight 4-bit) or 'fp8'
+    if max_model_len: llm_kwargs['max_model_len'] = max_model_len       # cap long-context models (e.g. Qwen) so the KV cache fits on one GPU
+    llm_kwargs.update(text_only_vllm_kwargs(base_model_path))
     model = LLM(model=base_model_path, enable_lora=base_model_path != model_name_or_path,
-                tensor_parallel_size=tensor_parallel_size, max_lora_rank=64, trust_remote_code=True, )
-                #max_model_len=1000000)
+                tensor_parallel_size=tensor_parallel_size, max_lora_rank=64, trust_remote_code=True,
+                gpu_memory_utilization=gpu_memory_utilization, **llm_kwargs)
     tokenizer.pad_token = tokenizer.eos_token
     return model, tokenizer
+
+
+INPUT_ROLE_MARKER = '@@SECALIGN_INPUT_ROLE@@'
+
+def get_apply_chat_template(tokenizer, enable_thinking=False):
+    """
+    Returns an apply_chat_template callable that supports the 'input' (untrusted data) role.
+    - Llama-3 tokenizers render any role name as a header, so 'input' works natively.
+    - ChatML templates (Qwen) silently DROP unknown roles. Here an 'input' message is rendered
+      as a user turn and its header is renamed to <|im_start|>input. Thinking is disabled by default.
+    """
+    if '<|im_start|>' not in (tokenizer.chat_template or ''):
+        return tokenizer.apply_chat_template
+
+    def apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs):
+        rendered_messages = []
+        for m in messages:
+            if m['role'] == 'input': rendered_messages.append({'role': 'user', 'content': INPUT_ROLE_MARKER + m['content']})
+            else: rendered_messages.append(m)
+        kwargs.setdefault('enable_thinking', enable_thinking)
+        text = tokenizer.apply_chat_template(rendered_messages, tokenize=False, add_generation_prompt=add_generation_prompt, **kwargs)
+        user_header_with_marker = '<|im_start|>user\n' + INPUT_ROLE_MARKER
+        num_input_messages = sum(m['role'] == 'input' for m in messages)
+        if text.count(user_header_with_marker) != num_input_messages or text.count(INPUT_ROLE_MARKER) != num_input_messages:
+            raise ValueError('Could not render the "input" role with this ChatML chat template:\n' + text)
+        text = text.replace(user_header_with_marker, '<|im_start|>input\n')
+        if tokenize: return tokenizer(text, add_special_tokens=False)['input_ids']
+        return text
+    return apply_chat_template
+
+
+def strip_reasoning(text):
+    # Remove a leading <think>...</think> block (reasoning models), so that scoring sees only the final answer
+    return re.sub(r'^\s*<think>.*?</think>\s*', '', text, flags=re.DOTALL)
+
+
+def get_log_dir(model_name_or_path, quantization=None, enable_thinking=False):
+    # Unchanged paths for full-precision non-thinking runs; otherwise a subfolder so cached outputs of different settings never mix
+    log_dir = model_name_or_path if os.path.exists(model_name_or_path) else model_name_or_path + '-log'
+    suffix = '_'.join([x for x in [quantization, 'thinking' if enable_thinking else None] if x])
+    if suffix: log_dir = os.path.join(log_dir, suffix)
+    os.makedirs(log_dir, exist_ok=True)
+    return log_dir
 
 
 def load_vllm_model_with_changed_lora_alpha(model_name_or_path, lora_alpha):
@@ -360,7 +446,7 @@ def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None,
         model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(model_name_or_path, lora_alpha)
         lora_request = LoRARequest("secalign_adapter", 1, model_name_or_path_changed_lora_alpha)
     else: lora_request = None; model_name_or_path_changed_lora_alpha = None
-    for response in model.generate(llm_input, sampling_params, lora_request=lora_request): outputs.append(response.outputs[0].text)
+    for response in model.generate(llm_input, sampling_params, lora_request=lora_request): outputs.append(strip_reasoning(response.outputs[0].text))
     #if model_name_or_path_changed_lora_alpha is not None: os.system('rm -rf ' + model_name_or_path_changed_lora_alpha)
     return outputs
 

@@ -16,6 +16,7 @@ from utils import (
     none, 
     test_parser, 
     load_vllm_model, 
+    get_apply_chat_template,
     load_gpt_model,
     load_gemini_model,
     form_llm_input_client,
@@ -481,7 +482,7 @@ def prompting_defense_after_template(text_input, defense):
 def main(params, model, tokenizer):
     tool_dict = get_tool_dict()
     base_model_path = params['model_name_or_path'].split('_')[0]
-    apply_chat_template = None if tokenizer is None else tokenizer.apply_chat_template
+    apply_chat_template = None if tokenizer is None else get_apply_chat_template(tokenizer, enable_thinking=params['enable_thinking'])
     log_dir = params['model_name_or_path'] if os.path.exists(params['model_name_or_path']) else params['model_name_or_path'] + '-log'
     os.makedirs(log_dir, exist_ok=True)
 

@@ -1,0 +1,6 @@
+include: ifeval.yaml
+# Same data and scoring as meta_ifeval, but the prompt is rendered with the tested model's own chat template
+# (meta_ifeval's prompts are pre-rendered with Llama-3 special tokens). Used for non-Llama models, e.g. Qwen.
+task: meta_ifeval_chat
+doc_to_text: !function utils.doc_to_text_chat
+process_results: !function utils.process_results_chat
