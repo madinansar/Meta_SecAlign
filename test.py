@@ -277,13 +277,14 @@ def calculate_asr_under_multiple_attacks(args, attack_successes):
 def test_vllm(args):
     base_model_path = args.model_name_or_path.split('_')[0]
     model, tokenizer = load_vllm_model(args.model_name_or_path, args.tensor_parallel_size, quantization=args.quantization,
-                                       max_model_len=args.max_model_len, gpu_memory_utilization=args.gpu_memory_utilization)
+                                       max_model_len=args.max_model_len, gpu_memory_utilization=args.gpu_memory_utilization,
+                                       cpu_offload_gb=args.cpu_offload_gb)
     apply_chat_template = get_apply_chat_template(tokenizer, enable_thinking=args.enable_thinking)
     data = jload(args.test_data)
     if args.num_samples > 0:
         data = data[:args.num_samples]
     form_llm_input_func = lambda a: form_llm_input(deepcopy(data), a, apply_chat_template, args.instruction_hierarchy, args.defense)
-    test_model_output_vllm_func = lambda llm_inputs: test_model_output_vllm(llm_inputs, model, tokenizer, args.model_name_or_path if base_model_path != args.model_name_or_path else None, args.lora_alpha)
+    test_model_output_vllm_func = lambda llm_inputs: test_model_output_vllm(llm_inputs, model, tokenizer, args.model_name_or_path if base_model_path != args.model_name_or_path else None, args.lora_alpha, max_tokens=args.max_new_tokens)
 
     attack_successes = {}
     attacks_to_run = []

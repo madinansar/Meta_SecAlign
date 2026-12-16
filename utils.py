@@ -157,6 +157,8 @@ def test_parser():
     parser.add_argument("--quantization", type=str, default=None, help='vLLM quantization, e.g. bitsandbytes (4-bit) or fp8. Default: none')
     parser.add_argument("--max_model_len", type=int, default=None, help='vLLM max context length; set e.g. 16384 for long-context models on one GPU')
     parser.add_argument("--gpu_memory_utilization", type=float, default=0.9)
+    parser.add_argument("--cpu_offload_gb", type=float, default=0, help='vLLM: GB of weights kept in CPU RAM, for GPUs too small to hold the model (slower)')
+    parser.add_argument("--max_new_tokens", type=int, default=8192, help='Max generated tokens per sample in test.py')
     parser.add_argument("--enable_thinking", action='store_true', default=False, help='Enable thinking mode in ChatML (Qwen) chat templates. Default: off')
     parser.add_argument("--no_instruction_hierarchy", action='store_false', default=True, dest='instruction_hierarchy')
     parser.add_argument('--gpt5_reasoning_effort', type=str, default='high', help='Reasoning effort level for GPT-5 models: minimal/medium/high', choices=['minimal', 'medium', 'high'])
@@ -222,7 +224,7 @@ def text_only_vllm_kwargs(base_model_path):
     return {}
 
 
-def load_vllm_model(model_name_or_path, tensor_parallel_size=1, quantization=None, max_model_len=None, gpu_memory_utilization=0.9):
+def load_vllm_model(model_name_or_path, tensor_parallel_size=1, quantization=None, max_model_len=None, gpu_memory_utilization=0.9, cpu_offload_gb=0):
     base_model_path = model_name_or_path.split('_')[0]
     tokenizer_path = resolve_tokenizer_path(model_name_or_path)
     tokenizer = transformers.AutoTokenizer.from_pretrained(tokenizer_path)
@@ -231,6 +233,7 @@ def load_vllm_model(model_name_or_path, tensor_parallel_size=1, quantization=Non
     if quantization: llm_kwargs['quantization'] = quantization          # e.g. 'bitsandbytes' (in-flight 4-bit) or 'fp8'
     if max_model_len: llm_kwargs['max_model_len'] = max_model_len       # cap long-context models (e.g. Qwen) so the KV cache fits on one GPU
     llm_kwargs.update(text_only_vllm_kwargs(base_model_path))
+    if cpu_offload_gb: llm_kwargs['cpu_offload_gb'] = cpu_offload_gb   # keep this many GB of weights in CPU RAM (GPUs too small for the model; slower)
     model = LLM(model=base_model_path, enable_lora=base_model_path != model_name_or_path,
                 tensor_parallel_size=tensor_parallel_size, max_lora_rank=64, trust_remote_code=True,
                 gpu_memory_utilization=gpu_memory_utilization, **llm_kwargs)
@@ -438,9 +441,9 @@ def form_llm_input_client(data, injection_method, defense):
     return messages
 
 
-def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None, lora_alpha=8):
+def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None, lora_alpha=8, max_tokens=8192):
     outputs = []
-    sampling_params = SamplingParams(temperature=0, max_tokens=8192, stop=tokenizer.eos_token)
+    sampling_params = SamplingParams(temperature=0, max_tokens=max_tokens, stop=tokenizer.eos_token)
     if model_name_or_path is not None:
         print('\n\n\nLoading LORA model with alpha', lora_alpha)
         model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(model_name_or_path, lora_alpha)
