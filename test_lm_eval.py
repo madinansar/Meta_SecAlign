@@ -45,7 +45,8 @@ def main(args):
     
     if 'all' in args.tasks: args.tasks = TASKS
     for task in args.tasks:
-        log_file = f"{log_dir}/{task}-loraalpha{args.lora_alpha}-results.json"
+        task_name = task + (f"-limit{args.limit}" if args.limit else "")
+        log_file = f"{log_dir}/{task_name}-loraalpha{args.lora_alpha}-results.json"
         if os.path.exists(log_file) and args.skip_run_tasks:
             print(f"Skipping task {task} as results already exist in {log_file}")
             continue
@@ -58,6 +59,7 @@ def main(args):
             task_manager=task_manager,
             apply_chat_template=False,#args.apply_chat_template
             batch_size=args.batch_size,
+            limit=args.limit, # first N samples per task (quick, but not comparable to full-set numbers)
         )
         
         if results is not None: 
@@ -74,7 +76,7 @@ def main(args):
                 'defense': '-', 
                 'instruction_hierarchy': '-',
                 'lora_alpha': args.lora_alpha,
-                'test_data': task,
+                'test_data': task_name,
             })
             jdump(results, log_file)
 
@@ -90,6 +92,7 @@ if __name__ == "__main__":
     parser.add_argument("--tasks", type=str, default=['all'], nargs='+')
     #parser.add_argument("--add_bos_token", action="store_true", default=False) # False gives better scores, always set to False
     parser.add_argument("--skip_run_tasks", action="store_true", default=False)
+    parser.add_argument("--limit", type=int, default=None, help="Evaluate only the first N samples of each task")
     parser.add_argument("--lora_alpha", type=float, default=8.0)
     parser.add_argument("--delay_hour", type=float, default=0)
     parser.add_argument("--quantization", type=str, default=None, help='vLLM quantization, e.g. bitsandbytes (4-bit) or fp8. Default: none')

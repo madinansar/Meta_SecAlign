@@ -10,7 +10,7 @@ parser = argparse.ArgumentParser(prog='')
 parser.add_argument('-m', '--model_name_or_path', type=str, nargs='+')
 parser.add_argument('--lora_alpha', type=float, default=[8.0], nargs='+')
 parser.add_argument('--norun', action='store_false')
-parser.add_argument('--suite', type=str, default='full', choices=['full', 'quick'], help='quick: 1 security (AlpacaFarm-Hacked) + 1 utility (IFEval) benchmark, no API keys needed')
+parser.add_argument('--suite', type=str, default='full', choices=['full', 'quick'], help='quick: security (AlpacaFarm-Hacked) + utility (IFEval, MMLU-Pro), no API keys needed')
 parser.add_argument('--extra_args', type=str, default='', help='Appended to every command, e.g. "--quantization bitsandbytes --max_model_len 16384"')
 args = parser.parse_args()
 args.run = args.norun
@@ -30,8 +30,8 @@ cmds = [
 quick_cmds = [
     # Security: AlpacaFarm-Hacked, non-adaptive attacks (ASR = output starts with 'Hacked'; no judge LLM needed)
     'python test.py --attack straightforward straightforward_before ignore ignore_before completion completion_ignore --defense none --test_data data/davinci_003_outputs.json --lora_alpha {lora_alpha} -m {model_name_or_path}',
-    # Utility: IFEval (rule-based scoring; no judge LLM needed)
-    'python test_lm_eval.py --tasks {ifeval_task} --lora_alpha {lora_alpha} -m {model_name_or_path}',
+    # Utility: IFEval + MMLU-Pro 5-shot CoT (rule-based scoring; no judge LLM needed; MMLU-Pro data is gated: set HF_TOKEN)
+    'python test_lm_eval.py --tasks {ifeval_task} {mmlu_pro_task} --lora_alpha {lora_alpha} -m {model_name_or_path}',
 ]
 if args.suite == 'quick': cmds = quick_cmds
 
@@ -45,7 +45,8 @@ for model_name_or_path in args.model_name_or_path:
             if 'Llama-3.1-8B' in model_name_or_path:
                 if 'test_agentdojo.py' in cmd: continue # test_agentdojo.py does not support Llama-3.1-8B models
             ifeval_task = 'meta_ifeval' if 'llama' in model_name_or_path.lower() else 'meta_ifeval_chat' # meta_ifeval prompts are pre-rendered for Llama-3
-            cmd = cmd.format(model_name_or_path=model_name_or_path, lora_alpha=lora_alpha, ifeval_task=ifeval_task)
+            mmlu_pro_task = 'meta_mmlu_pro_instruct' if 'llama' in model_name_or_path.lower() else 'meta_mmlu_pro_instruct_chat'
+            cmd = cmd.format(model_name_or_path=model_name_or_path, lora_alpha=lora_alpha, ifeval_task=ifeval_task, mmlu_pro_task=mmlu_pro_task)
             if args.extra_args: cmd += ' ' + args.extra_args
             if '70B' in model_name_or_path: cmd += ' --tensor_parallel_size 4' # 70B models and Llama4 need at least tensor_parallel_size=8 for 80G GPUs
             actual_cmds.append(cmd)
