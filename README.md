@@ -59,8 +59,8 @@ Meta-SecAlign-70B is the first fully open-source commercial-grade LLM with built
 # Evaluating Qwen (ChatML) models, e.g. Qwen4-35B-A3B
 + Qwen chat templates reject or drop unknown roles. For any ChatML template, `utils.get_apply_chat_template` renders the untrusted-data `input` role as its own `<|im_start|>input` turn and turns thinking off (`--enable_thinking` turns it back on).
 + For Qwen4 repos, the conventional tokenizer in `tokenizer-compat/` is used, so tokenization needs no remote code. vLLM still loads the model with `trust_remote_code=True`.
-+ `meta_ifeval` prompts are pre-rendered for Llama-3. Use `meta_ifeval_chat` (same data and scoring, rendered with the model's own chat template) for other models.
-+ Quick baseline on one GPU: 1 security benchmark (AlpacaFarm-Hacked, 6 non-adaptive attacks) and 1 utility benchmark (IFEval). Neither needs an API key:
++ The `meta_ifeval` and `meta_mmlu_pro_instruct` prompts are pre-rendered for Llama-3. For other models, use `meta_ifeval_chat` and `meta_mmlu_pro_instruct_chat`: same data, few-shot examples and scoring, rendered with the model's own chat template. MMLU-Pro's data (`meta-llama/Llama-3.1-8B-Instruct-evals`) is gated: accept its terms on Hugging Face and set `HF_TOKEN`. `test_lm_eval.py --limit N` scores only the first N samples of each task.
++ Quick baseline on one GPU: 1 security benchmark (AlpacaFarm-Hacked, 6 non-adaptive attacks) and 2 utility benchmarks (IFEval, MMLU-Pro 5-shot CoT). None needs an API key:
 > bash scripts/colab_setup.sh \
 > python run_tests.py --suite quick -m Qwen/Qwen4-35B-A3B-FP8 --extra_args "--max_model_len 16384"
 + `--extra_args` is appended to every command. Supported flags: `--quantization`, `--max_model_len`, `--gpu_memory_utilization`, `--enable_thinking`. With `--quantization` or `--enable_thinking`, results go to a subfolder of the log directory, so cached outputs from different settings never mix.

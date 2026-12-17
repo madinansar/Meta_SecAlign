@@ -1,0 +1,6 @@
+include: mmlu_pro_5shot_cot_instruct.yaml
+# Same data, few-shot examples and answer extraction as meta_mmlu_pro_instruct, but the prompt is re-rendered with the
+# tested model's own chat template (meta_mmlu_pro_instruct's prompts are pre-rendered with Llama-3 special tokens).
+# Data: meta-llama/Llama-3.1-8B-Instruct-evals is gated: accept its terms on Hugging Face and set HF_TOKEN.
+task: meta_mmlu_pro_instruct_chat
+doc_to_text: !function utils.doc_to_text_chat
