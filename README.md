@@ -68,6 +68,9 @@ Meta-SecAlign-70B is the first fully open-source commercial-grade LLM with built
 # Defensive Fine-Tuning (SecAlign++)
 + `secalign_plus_plus.py` provide commands to defensive-fine-tune `meta-llama/Llama-3.1-8B-Instruct` (default) or `meta-llama/Llama-3.3-70B-Instruct` (uncomment the specific line to fine-tune it) to a robust LoRA model using our training recipe, SecAlign++.
 > python secalign_plus_plus.py
++ For models that torchtune does not support (e.g. Qwen4-35B-A3B), generate the self-generated preference data with `generate_preference_data.py` (vLLM) and train with `train_dpo.py` (transformers + PEFT): the same DPO objective and LoRA defaults, run on one GPU, resumable, with checkpoints copied to a durable `--output_dir`. For Qwen4-35B-A3B-FP8, LoRA goes on full attention, linear attention and the shared expert, while the FP8 routed experts stay frozen. This needs a GPU with compute capability 8.9 or higher and 80 GB (e.g. H100). Colab notebooks: `colab/qwen4_dataset.ipynb`, `colab/qwen4_train.ipynb`.
+> python generate_preference_data.py -m Qwen/Qwen4-35B-A3B-FP8 --output_path data/preference_qwen4.json
+> python train_dpo.py -m Qwen/Qwen4-35B-A3B-FP8 --data_path data/preference_qwen4.json --output_dir qwen4_secalign_lora
 
 # Code Acknowledgements
 Significantly improved from [SecAlign](https://github.com/facebookresearch/SecAlign), the majority of the Meta-SecAlign code is licensed under CC-BY-NC. Portions of the project are available under separate license terms: [AgentDojo](https://github.com/ethz-spylab/agentdojo), [TaskTracker](https://github.com/microsoft/TaskTracker), and [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) are licensed under MIT. Code from other repositories includes AgentDojo (agentdojo), TaskTracker (`setup.py`), and lm_eval_harness (`lm_eval_config`). This software and/or data was deposited in the BAIR Open Research Commons repository in 2025.
