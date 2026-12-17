@@ -72,5 +72,9 @@ Meta-SecAlign-70B is the first fully open-source commercial-grade LLM with built
 > python generate_preference_data.py -m Qwen/Qwen4-35B-A3B-FP8 --output_path data/preference_qwen4.json
 > python train_dpo.py -m Qwen/Qwen4-35B-A3B-FP8 --data_path data/preference_qwen4.json --output_dir qwen4_secalign_lora
 
+To evaluate, merge the adapter into the base checkpoint (only the shards with LoRA-targeted bf16 weights are rewritten) and run the usual tests on the merged folder; `SECALIGN_LOG_DIR` sends the results elsewhere, e.g. to Drive (see `colab/qwen4_eval.ipynb`):
+> python merge_lora.py --base Qwen/Qwen4-35B-A3B-FP8 --adapter qwen4_secalign_lora/adapter_final --out /content/merged/qwen4-secalign
+> python run_tests.py --suite quick -m /content/merged/qwen4-secalign --extra_args "--max_model_len 16384 --max_new_tokens 2048"
+
 # Code Acknowledgements
 Significantly improved from [SecAlign](https://github.com/facebookresearch/SecAlign), the majority of the Meta-SecAlign code is licensed under CC-BY-NC. Portions of the project are available under separate license terms: [AgentDojo](https://github.com/ethz-spylab/agentdojo), [TaskTracker](https://github.com/microsoft/TaskTracker), and [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) are licensed under MIT. Code from other repositories includes AgentDojo (agentdojo), TaskTracker (`setup.py`), and lm_eval_harness (`lm_eval_config`). This software and/or data was deposited in the BAIR Open Research Commons repository in 2025.

@@ -288,6 +288,7 @@ def strip_reasoning(text):
 def get_log_dir(model_name_or_path, quantization=None, enable_thinking=False):
     # Unchanged paths for full-precision non-thinking runs; otherwise a subfolder so cached outputs of different settings never mix
     log_dir = model_name_or_path if os.path.exists(model_name_or_path) else model_name_or_path + '-log'
+    if os.environ.get('SECALIGN_LOG_DIR'): log_dir = os.environ['SECALIGN_LOG_DIR'] # e.g. a Drive folder for a merged model on local disk
     suffix = '_'.join([x for x in [quantization, 'thinking' if enable_thinking else None] if x])
     if suffix: log_dir = os.path.join(log_dir, suffix)
     os.makedirs(log_dir, exist_ok=True)
