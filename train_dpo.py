@@ -242,6 +242,35 @@ def find_resume_checkpoint(local_dir, output_dir):
     return path
 
 
+def single_gpu_device_map(model_name_or_path):
+    """
+    Everything on GPU 0 except the model's `_no_placement_params` (Qwen4: the ~20 GB n-gram embedding table), which
+    stay in host RAM. transformers' device_map='auto' keeps those off the GPU only when there is a second GPU to spill
+    to; on one GPU it counts the table as GPU memory and pushes the last decoder layers to the CPU instead.
+    Parameters missing from a device map are loaded on the CPU, and a map with a single device adds no offload hooks.
+    Models without `_no_placement_params` get 'auto'.
+    """
+    import itertools
+    from accelerate import init_empty_weights
+    from transformers import AutoConfig, AutoModelForCausalLM
+    with init_empty_weights():
+        skeleton = AutoModelForCausalLM.from_config(AutoConfig.from_pretrained(model_name_or_path))
+    keep_off = getattr(skeleton, '_no_placement_params', None)
+    if not keep_off: return 'auto', []
+    targets = sorted({n.rsplit('.', 1)[0] for n, _ in skeleton.named_parameters() if any(n.endswith(k) for k in keep_off)})
+    device_map = {}
+    def walk(module, prefix):
+        for name, _ in itertools.chain(module.named_parameters(recurse=False), module.named_buffers(recurse=False)):
+            device_map[prefix + name] = 0
+        for name, child in module.named_children():
+            full = prefix + name
+            if full in targets: continue
+            if any(t.startswith(full + '.') for t in targets): walk(child, full + '.')
+            else: device_map[full] = 0
+    walk(skeleton, '')
+    return device_map, targets
+
+
 # ------------------------------------------------------------------------------------------------------------------ main
 def main(args):
     from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, set_seed
@@ -259,9 +288,11 @@ def main(args):
     rows = load_pairs(args.data_path, tokenizer, args.max_length, args.num_samples)
 
     gpu_gb = torch.cuda.get_device_properties(0).total_memory / 2**30 if torch.cuda.is_available() else 0
+    device_map, kept_on_cpu = single_gpu_device_map(args.model_name_or_path) if gpu_gb else ('auto', [])
+    if kept_on_cpu: print('Kept in host RAM (not in the device map):', kept_on_cpu)
     model = AutoModelForCausalLM.from_pretrained(
-        args.model_name_or_path, dtype=torch.bfloat16, device_map='auto',
-        max_memory={0: f'{int(gpu_gb * args.gpu_fraction)}GiB', 'cpu': args.cpu_memory} if gpu_gb else None)
+        args.model_name_or_path, dtype=torch.bfloat16, device_map=device_map,
+        max_memory={0: f'{int(gpu_gb * args.gpu_fraction)}GiB', 'cpu': args.cpu_memory} if device_map == 'auto' and gpu_gb else None)
     placement = {}
     for name, dev in getattr(model, 'hf_device_map', {}).items(): placement.setdefault(str(dev), []).append(name)
     print('Device map:', {d: len(n) for d, n in placement.items()})
