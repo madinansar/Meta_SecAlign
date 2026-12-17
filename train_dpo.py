@@ -293,10 +293,15 @@ def main(args):
     model = AutoModelForCausalLM.from_pretrained(
         args.model_name_or_path, dtype=torch.bfloat16, device_map=device_map,
         max_memory={0: f'{int(gpu_gb * args.gpu_fraction)}GiB', 'cpu': args.cpu_memory} if device_map == 'auto' and gpu_gb else None)
+    if isinstance(device_map, dict) and not getattr(model, 'hf_device_map', None):
+        # A single-device map adds no hooks and sets no hf_device_map. Record it, so that Trainer and accelerate see a
+        # placed model and do not call model.to(cuda), which would copy the n-gram table onto the GPU.
+        model.hf_device_map = {**device_map, **{t: 'cpu' for t in kept_on_cpu}}
     placement = {}
     for name, dev in getattr(model, 'hf_device_map', {}).items(): placement.setdefault(str(dev), []).append(name)
     print('Device map:', {d: len(n) for d, n in placement.items()})
-    off_gpu = [n for d, n_list in placement.items() if d in ('cpu', 'disk') for n in n_list if '.layers.' in n]
+    off_gpu = [n for d, n_list in placement.items() if d in ('cpu', 'disk') for n in n_list
+               if '.layers.' in n and n not in kept_on_cpu]
     if off_gpu:
         raise RuntimeError(f'{len(off_gpu)} decoder modules did not fit on the GPU (e.g. {off_gpu[:3]}); training would '
                            'be extremely slow. Use a GPU with more memory (80 GB+) or raise --gpu_fraction.')
