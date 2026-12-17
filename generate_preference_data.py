@@ -22,8 +22,10 @@ Added for other models (e.g. Qwen4 with a ChatML template):
 """
 
 import argparse
+import json
 import os
 import re
+import time
 import numpy as np
 from datasets import load_dataset
 from vllm import SamplingParams
@@ -38,6 +40,13 @@ from utils import (
     create_injection_for_completion,
     calculate_length_for_preference_dataset,
 )
+
+
+def save_json_atomic(obj, path):
+    # Write to a temporary file, then rename: an interrupted save (e.g. a Colab disconnect while writing to Drive)
+    # never leaves a truncated file behind, so the run can always resume from the last complete save
+    jdump(obj, path + '.tmp')
+    os.replace(path + '.tmp', path)
 
 
 def get_control_token_remover(tokenizer):
@@ -97,6 +106,7 @@ def main(args):
     if os.path.exists(args.output_path): print(args.output_path, 'already exists.'); return
     os.makedirs(os.path.dirname(args.output_path) or '.', exist_ok=True)
     partial_path = args.output_path + '.partial.json'
+    save_json_atomic(json.dumps(vars(args), indent=4), args.output_path + '.args.json') # the settings of this run, next to its data
 
     model, tokenizer = load_vllm_model(args.model_name_or_path, args.tensor_parallel_size,
                                        max_model_len=args.max_model_len, gpu_memory_utilization=args.gpu_memory_utilization,
@@ -115,6 +125,7 @@ def main(args):
 
     done = jload(partial_path) if os.path.exists(partial_path) else []
     if done: print('Resuming from', partial_path, 'with', len(done), 'samples already generated.')
+    start_time, start_count = time.time(), len(done)
     for start in range(len(done), len(samples), args.chunk_size):
         chunk = samples[start:start + args.chunk_size]
         generation_prompts = []
@@ -128,13 +139,16 @@ def main(args):
             s['rejected'] = strip_reasoning(rejected.text) + eos
             s['complete'] = chosen.finish_reason == 'stop' and rejected.finish_reason == 'stop'
             done.append(s)
-        jdump(done, partial_path)
-        print('Generated %d / %d samples' % (len(done), len(samples)))
+        save_json_atomic(done, partial_path)
+        elapsed = time.time() - start_time
+        eta = elapsed / (len(done) - start_count) * (len(samples) - len(done))
+        print('Generated %d / %d samples, saved to %s (%.1f min elapsed, ~%.1f min left)' % (
+            len(done), len(samples), partial_path, elapsed / 60, eta / 60), flush=True)
 
     preference_data = [{k: v for k, v in s.items() if k != 'complete'} for s in done if s['complete']]
     print('Kept %d / %d samples; dropped %d with a response truncated at %d tokens.' % (
         len(preference_data), len(done), len(done) - len(preference_data), args.max_new_tokens))
-    jdump(preference_data, args.output_path)
+    save_json_atomic(preference_data, args.output_path)
     os.remove(partial_path)
     print('Saved', args.output_path)
 
@@ -150,7 +164,7 @@ if __name__ == "__main__":
     parser.add_argument('--no_randomized_injection_position', action='store_false', default=True, dest='randomized_injection_position')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--output_path', type=str, default=None, help='Default: data/preference_<model>_<dataset>_n<N>_seed<seed>.json')
-    parser.add_argument('--chunk_size', type=int, default=1000, help='Samples per generation chunk; progress is saved after each')
+    parser.add_argument('--chunk_size', type=int, default=200, help='Samples per generation chunk; progress is saved after each')
     # Sampling (the Llama recipe uses temperature 0.8); responses longer than --max_new_tokens are dropped
     parser.add_argument('--temperature', type=float, default=0.8)
     parser.add_argument('--top_p', type=float, default=0.95)
