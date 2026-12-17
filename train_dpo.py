@@ -15,7 +15,8 @@ Qwen4-35B-A3B specifics:
 - The FP8 checkpoint stores only the 256 routed experts in FP8. Attention, linear attention (Gated DeltaNet) and the
   shared expert are bf16 nn.Linear layers: LoRA goes on those, the FP8 experts stay frozen. transformers (>= 5.27)
   runs FP8 experts natively and backpropagates through them only on GPUs with compute capability >= 8.9 (H100, L4,
-  RTX PRO 6000); on an A100 it dequantizes them to ~65 GB of bf16, which does not fit.
+  RTX PRO 6000); on an A100 it dequantizes them to ~65 GB of bf16, which fits only on the 80 GB A100
+  (use --pairs_per_batch 1 --gpu_fraction 0.92 there).
 - transformers keeps the n-gram embedding table out of the device map (host RAM) and does not load the MTP head
   or the vision encoder (Qwen4MoeForCausalLM).
 
