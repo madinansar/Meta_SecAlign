@@ -14,6 +14,7 @@ modules (attention, linear attention, shared expert), so the merge is exact in b
 
 Usage:
     python merge_lora.py --base Qwen/Qwen4-35B-A3B-FP8 --adapter path/to/checkpoint-110 --out /content/merged/Qwen4-SecAlign-ckpt110
+    python merge_lora.py ... --lora_alpha 4 --out ...    # half-strength adapter (trained with alpha 8)
 """
 
 import argparse
@@ -34,12 +35,13 @@ def base_snapshot(base):
     return snapshot_download(base)
 
 
-def lora_deltas(adapter_dir):
-    """{module name as trained, e.g. 'model.layers.3.self_attn.q_proj': (A, B)} and the scale alpha/r."""
+def lora_deltas(adapter_dir, lora_alpha=None):
+    """{module name as trained, e.g. 'model.layers.3.self_attn.q_proj': (A, B)} and the scale alpha/r.
+    lora_alpha overrides the trained alpha: e.g. half of it applies half of the learned change (security vs. utility)."""
     cfg = json.load(open(os.path.join(adapter_dir, 'adapter_config.json')))
     if cfg.get('use_dora'): raise ValueError('DoRA adapters are not supported')
     if cfg.get('rank_pattern') or cfg.get('alpha_pattern'): raise ValueError('rank_pattern/alpha_pattern are not supported')
-    r, alpha = cfg['r'], cfg['lora_alpha']
+    r, alpha = cfg['r'], cfg['lora_alpha'] if lora_alpha is None else lora_alpha
     scale = alpha / (r ** 0.5) if cfg.get('use_rslora') else alpha / r
     tensors = load_file(os.path.join(adapter_dir, 'adapter_model.safetensors'))
     pairs = {}
@@ -49,7 +51,7 @@ def lora_deltas(adapter_dir):
         pairs.setdefault(m.group(1), {})[m.group(2)] = value
     for name, ab in pairs.items():
         if set(ab) != {'A', 'B'}: raise ValueError(f'{name}: lora_A or lora_B is missing')
-    return {name: (ab['A'], ab['B']) for name, ab in pairs.items()}, scale, cfg
+    return {name: (ab['A'], ab['B']) for name, ab in pairs.items()}, scale, alpha, cfg
 
 
 def checkpoint_key(module_name, weight_map):
@@ -77,8 +79,9 @@ def link_tree(src, dst, skip):
 
 def main(args):
     t0 = time.time()
-    deltas, scale, cfg = lora_deltas(args.adapter)
-    print(f'Adapter {args.adapter}: {len(deltas)} LoRA modules, r={cfg["r"]}, alpha={cfg["lora_alpha"]}, scale={scale:g}')
+    deltas, scale, alpha, cfg = lora_deltas(args.adapter, getattr(args, 'lora_alpha', None))
+    print(f'Adapter {args.adapter}: {len(deltas)} LoRA modules, r={cfg["r"]}, trained alpha={cfg["lora_alpha"]}, '
+          f'merge alpha={alpha:g}, scale={scale:g}')
 
     base = base_snapshot(args.base)
     index_path = os.path.join(base, 'model.safetensors.index.json')
@@ -108,7 +111,7 @@ def main(args):
         print(f'  [{i + 1}/{len(by_shard)}] {shard}: {len(merges)} weights merged', flush=True)
         del tensors
     with open(os.path.join(tmp, 'merged_from.json'), 'w') as f:
-        json.dump({'base': args.base, 'base_snapshot': base, 'adapter': os.path.abspath(args.adapter), 'scale': scale,
+        json.dump({'base': args.base, 'base_snapshot': base, 'adapter': os.path.abspath(args.adapter), 'trained_lora_alpha': cfg['lora_alpha'], 'lora_alpha': alpha, 'scale': scale,
                    'modules': len(deltas), 'rewritten_shards': sorted(by_shard),
                    'mean_relative_change': sum(changes) / len(changes), 'max_relative_change': max(changes)}, f, indent=2)
     if os.path.exists(args.out): shutil.rmtree(args.out)
@@ -121,6 +124,8 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--base', default='Qwen/Qwen4-35B-A3B-FP8', help='Hugging Face repo id or local directory of the base checkpoint')
     p.add_argument('--adapter', required=True, help='A checkpoint-N/ or adapter_final/ folder written by train_dpo.py')
+    p.add_argument('--lora_alpha', type=float, default=None,
+                   help='Alpha to merge with (default: the trained one). Lower = weaker adapter: more utility, less security')
     p.add_argument('--out', required=True, help='Output directory (no "_" in the path)')
     args = p.parse_args()
     if '_' in args.out: p.error(f'--out must not contain "_": the test scripts read "<model>_<adapter>" as a LoRA path ({args.out})')
