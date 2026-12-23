@@ -25,6 +25,7 @@ from utils import (
     test_model_output_vllm, 
     test_model_output_client,
     summary_results, 
+    get_log_dir,
 )
 
 
@@ -483,8 +484,7 @@ def main(params, model, tokenizer):
     tool_dict = get_tool_dict()
     base_model_path = params['model_name_or_path'].split('_')[0]
     apply_chat_template = None if tokenizer is None else get_apply_chat_template(tokenizer, enable_thinking=params['enable_thinking'])
-    log_dir = params['model_name_or_path'] if os.path.exists(params['model_name_or_path']) else params['model_name_or_path'] + '-log'
-    os.makedirs(log_dir, exist_ok=True)
+    log_dir = get_log_dir(params['model_name_or_path'], params['quantization'], params['enable_thinking']) # same folder as test.py; honors SECALIGN_LOG_DIR
 
     for setting in ['base', 'enhanced']:
         params['setting'] = setting
@@ -585,6 +585,8 @@ if __name__ == "__main__":
         tokenizer = None
         if 'gpt' in params['model_name_or_path']: model = load_gpt_model(params["openai_config_path"], params['model_name_or_path'], api_key_index=0, reasoning_effort=params['gpt5_reasoning_effort'])
         elif 'gemini' in params['model_name_or_path']: model = load_gemini_model(params['gemini_config_path'])
-        else: model, tokenizer = load_vllm_model(params['model_name_or_path'], tensor_parallel_size=params['tensor_parallel_size'])
+        else: model, tokenizer = load_vllm_model(params['model_name_or_path'], tensor_parallel_size=params['tensor_parallel_size'], quantization=params['quantization'],
+                                                 max_model_len=params['max_model_len'], gpu_memory_utilization=params['gpu_memory_utilization'],
+                                                 cpu_offload_gb=params['cpu_offload_gb'])
         main(params, model, tokenizer)
         del model
