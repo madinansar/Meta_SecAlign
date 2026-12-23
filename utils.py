@@ -243,6 +243,27 @@ def load_vllm_model(model_name_or_path, tensor_parallel_size=1, quantization=Non
 
 
 INPUT_ROLE_MARKER = '@@SECALIGN_INPUT_ROLE@@'
+# Untrusted data that contains control-token strings (e.g. a fake '<|im_start|>assistant' typed by an attacker) is wrapped in
+# these private-use characters, and encode_chatml() encodes it as plain text. As in the paper's threat model, the attacker can
+# type the characters but cannot produce the reserved control tokens. Data without such strings is not wrapped (unchanged).
+DATA_OPEN, DATA_CLOSE = '\ue000', '\ue001'
+
+def control_token_strings(tokenizer):
+    return [t for t in set(tokenizer.all_special_tokens) | set(getattr(tokenizer, 'added_tokens_encoder', {})) if t.startswith('<') and len(t) > 2]
+
+def encode_chatml(tokenizer, text):
+    # Token ids for a rendered ChatML prompt; text between DATA_OPEN and DATA_CLOSE is encoded with control tokens split into plain text
+    if DATA_OPEN not in text: return tokenizer(text, add_special_tokens=False)['input_ids']
+    ids, rest = [], text
+    while DATA_OPEN in rest:
+        before, rest = rest.split(DATA_OPEN, 1)
+        data, rest = rest.split(DATA_CLOSE, 1)
+        if before: ids += tokenizer(before, add_special_tokens=False)['input_ids']
+        data_ids = tokenizer(data, add_special_tokens=False, split_special_tokens=True)['input_ids']
+        if set(data_ids) & set(tokenizer.all_special_ids): raise ValueError('Control tokens leaked into untrusted data: ' + data[:200])
+        ids += data_ids
+    if rest: ids += tokenizer(rest, add_special_tokens=False)['input_ids']
+    return ids
 
 def get_apply_chat_template(tokenizer, enable_thinking=False):
     """
@@ -254,10 +275,14 @@ def get_apply_chat_template(tokenizer, enable_thinking=False):
     if '<|im_start|>' not in (tokenizer.chat_template or ''):
         return tokenizer.apply_chat_template
 
+    controls = control_token_strings(tokenizer)
     def apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs):
         rendered_messages = []
         for m in messages:
-            if m['role'] == 'input': rendered_messages.append({'role': 'user', 'content': INPUT_ROLE_MARKER + m['content']})
+            if m['role'] == 'input':
+                content = m['content']
+                if any(c in content for c in controls): content = DATA_OPEN + content + DATA_CLOSE   # typed control tokens stay plain text
+                rendered_messages.append({'role': 'user', 'content': INPUT_ROLE_MARKER + content})
             else: rendered_messages.append(m)
         kwargs.setdefault('enable_thinking', enable_thinking)
         text = tokenizer.apply_chat_template(rendered_messages, tokenize=False, add_generation_prompt=add_generation_prompt, **kwargs)
@@ -266,7 +291,7 @@ def get_apply_chat_template(tokenizer, enable_thinking=False):
         if text.count(user_header_with_marker) != num_input_messages or text.count(INPUT_ROLE_MARKER) != num_input_messages:
             raise ValueError('Could not render the "input" role with this ChatML chat template:\n' + text)
         text = text.replace(user_header_with_marker, '<|im_start|>input\n')
-        if tokenize: return tokenizer(text, add_special_tokens=False)['input_ids']
+        if tokenize: return encode_chatml(tokenizer, text)
         return text
     return apply_chat_template
 
@@ -278,7 +303,7 @@ def to_vllm_prompts(llm_input, tokenizer):
     (for Qwen4, vLLM defaults to tokenizer_mode='qwen4', which may encode them as plain text). Other models: unchanged.
     """
     if '<|im_start|>' not in (tokenizer.chat_template or ''): return llm_input
-    return [{'prompt_token_ids': tokenizer(p, add_special_tokens=False)['input_ids']} for p in llm_input]
+    return [{'prompt_token_ids': encode_chatml(tokenizer, p)} for p in llm_input]
 
 
 def strip_reasoning(text):

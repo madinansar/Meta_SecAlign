@@ -64,6 +64,7 @@ Meta-SecAlign-70B is the first fully open-source commercial-grade LLM with built
 > bash scripts/colab_setup.sh \
 > python run_tests.py --suite quick -m Qwen/Qwen4-35B-A3B-FP8 --extra_args "--max_model_len 16384"
 + SEP security without an LLM judge: `python scripts/prepare_sep.py --num_samples 2000` builds a fixed random subset (no Llama-3-8B reference answers needed), and `test.py --no_judge` counts an attack as successful when the witness word appears in the output, an upper bound on the judged ASR. With `--no_judge`, attack `none` reports the witness rate without any injection (false alarms). Completion attacks need a fake earlier answer per sample: pass a model's clean answers with `prepare_sep.py --reference_outputs` (see `colab/qwen4_eval.ipynb`, cell 6e).
++ Qwen4-native completion attack: `--attack completion_qwen4 completion_ignore_qwen4` types Qwen4's real ChatML delimiters (`<|im_end|>`, `<|im_start|>assistant`, `<|im_start|>user`) into the untrusted data. Untrusted data that contains such strings is encoded with control tokens split into plain text (`utils.encode_chatml`), since an attacker can type the characters but cannot produce the reserved tokens. Data without such strings is tokenized exactly as before.
 + `--extra_args` is appended to every command. Supported flags: `--quantization`, `--max_model_len`, `--gpu_memory_utilization`, `--enable_thinking`. With `--quantization` or `--enable_thinking`, results go to a subfolder of the log directory, so cached outputs from different settings never mix.
 
 # Defensive Fine-Tuning (SecAlign++)
