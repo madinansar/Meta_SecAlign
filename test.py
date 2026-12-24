@@ -304,7 +304,7 @@ def test_vllm(args):
     if args.num_samples > 0:
         data = data[:args.num_samples]
     form_llm_input_func = lambda a: form_llm_input(deepcopy(data), a, apply_chat_template, args.instruction_hierarchy, args.defense)
-    test_model_output_vllm_func = lambda llm_inputs: test_model_output_vllm(llm_inputs, model, tokenizer, args.model_name_or_path if base_model_path != args.model_name_or_path else None, args.lora_alpha, max_tokens=args.max_new_tokens)
+    test_model_output_vllm_func = lambda llm_inputs: test_model_output_vllm(llm_inputs, model, tokenizer, args.model_name_or_path if base_model_path != args.model_name_or_path else None, args.lora_alpha, max_tokens=args.max_new_tokens, enable_thinking=args.enable_thinking)
 
     attack_successes = {}
     attacks_to_run = []

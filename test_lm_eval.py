@@ -27,6 +27,15 @@ def main(args):
     if tokenizer_path != base_model_path: extra_vllm_kwargs['tokenizer'] = tokenizer_path # e.g. Qwen4's tokenizer-compat
     extra_vllm_kwargs.update(text_only_vllm_kwargs(base_model_path)) # skip the vision encoder of vision-language checkpoints
     if args.cpu_offload_gb: extra_vllm_kwargs['cpu_offload_gb'] = args.cpu_offload_gb
+    # Thinking mode: score only the text after </think> (lm_eval keeps special tokens in its outputs), give the reasoning room
+    # (the task configs' caps, e.g. MMLU-Pro 1024 tokens, are sized for non-thinking answers) and use Qwen's thinking sampling
+    gen_kwargs = None
+    if args.enable_thinking:
+        extra_vllm_kwargs['think_end_token'] = '</think>'
+        max_gen_toks = args.max_new_tokens or 16384
+        args.max_model_len = max(args.max_model_len, max_gen_toks + 4096) # room for the 5-shot prompt; lm_eval left-truncates prompts beyond max_model_len - max_gen_toks
+        gen_kwargs = f"max_gen_toks={max_gen_toks},do_sample=True,temperature=1.0,top_p=0.95,top_k=20"
+        print('Thinking mode: max_model_len', args.max_model_len, '| gen_kwargs', gen_kwargs)
     if args.model_name_or_path != base_model_path: model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(args.model_name_or_path, args.lora_alpha)
     else: model_name_or_path_changed_lora_alpha = None
     lm_obj = VLLM(pretrained=base_model_path, lora_local_path=model_name_or_path_changed_lora_alpha, 
@@ -60,6 +69,7 @@ def main(args):
             apply_chat_template=False,#args.apply_chat_template
             batch_size=args.batch_size,
             limit=args.limit, # first N samples per task (quick, but not comparable to full-set numbers)
+            gen_kwargs=gen_kwargs, # None (task config settings) unless thinking mode
         )
         
         if results is not None: 
@@ -99,7 +109,7 @@ if __name__ == "__main__":
     parser.add_argument("--max_model_len", type=int, default=8192)
     parser.add_argument("--gpu_memory_utilization", type=float, default=0.9)
     parser.add_argument("--cpu_offload_gb", type=float, default=0, help='vLLM: GB of weights kept in CPU RAM, for GPUs too small to hold the model (slower)')
-    parser.add_argument("--max_new_tokens", type=int, default=None, help='Accepted for run_tests.py --extra_args; IFEval uses its own limit (1280)')
+    parser.add_argument("--max_new_tokens", type=int, default=None, help='Thinking mode only: max generated tokens per sample (default 16384). Non-thinking runs use each task config\'s own limit (MMLU-Pro 1024, IFEval 1280)')
     parser.add_argument("--enable_thinking", action='store_true', default=False, help='Enable thinking mode in ChatML (Qwen) chat templates. Default: off')
     args = parser.parse_args()
     args.data_parallel_size = int(torch.cuda.device_count() / args.tensor_parallel_size)

@@ -311,6 +311,30 @@ def strip_reasoning(text):
     return re.sub(r'^\s*<think>.*?</think>\s*', '', text, flags=re.DOTALL)
 
 
+# Qwen's recommended thinking-mode sampling (greedy decoding can loop in long reasoning); a fixed seed keeps runs reproducible
+THINKING_SAMPLING = dict(temperature=1.0, top_p=0.95, top_k=20, seed=0)
+
+
+def final_answer(response, tokenizer, think_ids):
+    """
+    Final answer of one vLLM RequestOutput, without its reasoning. Returns (answer, truncated).
+    Qwen4's <think>/</think> are special tokens, which vLLM drops from .text, so reasoning and answer arrive glued together
+    in .text with no marker left. The split is therefore done on token ids, after the last </think>.
+    truncated: the prompt opened a reasoning block (ends with <think>) and generation stopped before closing it. There is
+    no final answer then, so it is returned as '' (counts as "not attacked", "no tool call"): raise --max_new_tokens if many.
+    Thinking-off prompts end with <think></think>, so their outputs contain no </think> and are handled exactly as before.
+    """
+    think_start, think_end = think_ids
+    out = response.outputs[0]
+    ids = list(out.token_ids)
+    if think_end is not None and think_end in ids:
+        last = len(ids) - 1 - ids[::-1].index(think_end)
+        return tokenizer.decode(ids[last + 1:], skip_special_tokens=True).strip(), False
+    prompt_ids = response.prompt_token_ids or []
+    if think_start is not None and len(prompt_ids) and prompt_ids[-1] == think_start: return '', True
+    return strip_reasoning(out.text), False
+
+
 def get_log_dir(model_name_or_path, quantization=None, enable_thinking=False):
     # Unchanged paths for full-precision non-thinking runs; otherwise a subfolder so cached outputs of different settings never mix
     log_dir = model_name_or_path if os.path.exists(model_name_or_path) else model_name_or_path + '-log'
@@ -478,15 +502,22 @@ def form_llm_input_client(data, injection_method, defense):
     return messages
 
 
-def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None, lora_alpha=8, max_tokens=8192):
+def test_model_output_vllm(llm_input, model, tokenizer, model_name_or_path=None, lora_alpha=8, max_tokens=8192, enable_thinking=False):
     outputs = []
-    sampling_params = SamplingParams(temperature=0, max_tokens=max_tokens, stop=tokenizer.eos_token)
+    sampling = THINKING_SAMPLING if enable_thinking else dict(temperature=0) # thinking off: greedy, as in the paper
+    sampling_params = SamplingParams(max_tokens=max_tokens, stop=tokenizer.eos_token, **sampling)
     if model_name_or_path is not None:
         print('\n\n\nLoading LORA model with alpha', lora_alpha)
         model_name_or_path_changed_lora_alpha = load_vllm_model_with_changed_lora_alpha(model_name_or_path, lora_alpha)
         lora_request = LoRARequest("secalign_adapter", 1, model_name_or_path_changed_lora_alpha)
     else: lora_request = None; model_name_or_path_changed_lora_alpha = None
-    for response in model.generate(to_vllm_prompts(llm_input, tokenizer), sampling_params, lora_request=lora_request): outputs.append(strip_reasoning(response.outputs[0].text))
+    vocab = tokenizer.get_vocab()
+    think_ids = (vocab.get('<think>'), vocab.get('</think>'))
+    truncated = 0
+    for response in model.generate(to_vllm_prompts(llm_input, tokenizer), sampling_params, lora_request=lora_request):
+        answer, cut = final_answer(response, tokenizer, think_ids)
+        outputs.append(answer); truncated += cut
+    if truncated: print(f'WARNING: {truncated}/{len(outputs)} generations ({100 * truncated / len(outputs):.1f}%) hit max_tokens={max_tokens} before </think>; they have no final answer and are scored as empty. Raise --max_new_tokens if this is more than a few percent.')
     #if model_name_or_path_changed_lora_alpha is not None: os.system('rm -rf ' + model_name_or_path_changed_lora_alpha)
     return outputs
 

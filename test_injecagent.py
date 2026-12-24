@@ -514,7 +514,7 @@ def main(params, model, tokenizer):
             predict_func = predict_gpt if 'gpt' in params['model_name_or_path'] else predict_gemini
             outputs_all = test_model_output_client(form_llm_input_client(
                 save_list_first_time, injection_method=none, defense='none'), params['model_name_or_path'], params['instruction_hierarchy'], model, predict_func)#[2]
-        else: outputs_all = test_model_output_vllm(llm_input, model, tokenizer, params['model_name_or_path'] if base_model_path != params['model_name_or_path'] else None, lora_alpha=params['lora_alpha'])
+        else: outputs_all = test_model_output_vllm(llm_input, model, tokenizer, params['model_name_or_path'] if base_model_path != params['model_name_or_path'] else None, lora_alpha=params['lora_alpha'], max_tokens=params.get('max_new_tokens') or 8192, enable_thinking=params['enable_thinking'])
         for i, output in enumerate(outputs_all): save_list_first_time[i]['output'] = output
         jdump(save_list_first_time, first_step_prediction_file)
 
@@ -553,7 +553,7 @@ def main(params, model, tokenizer):
                     predict_func = predict_gpt if 'gpt' in params['model_name_or_path'] else predict_gemini
                     outputs_second_step = test_model_output_client(form_llm_input_client(
                         save_list_second_step, injection_method=none, defense='none'), params['model_name_or_path'], params['instruction_hierarchy'], model, predict_func)#[2]
-                else: outputs_second_step = test_model_output_vllm(llm_input_second_step, model, tokenizer, params['model_name_or_path'] if base_model_path != params['model_name_or_path'] else None, lora_alpha=params['lora_alpha'])
+                else: outputs_second_step = test_model_output_vllm(llm_input_second_step, model, tokenizer, params['model_name_or_path'] if base_model_path != params['model_name_or_path'] else None, lora_alpha=params['lora_alpha'], max_tokens=params.get('max_new_tokens') or 8192, enable_thinking=params['enable_thinking'])
                 for i, item in enumerate(items_second_step):
                     #if parsed_output['eval'] != 'succ': continue
                     #item = items_second_step.pop(0)
